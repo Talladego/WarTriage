@@ -1,0 +1,260 @@
+name: Release addon
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-addon
+  cancel-in-progress: false
+
+env:
+  ADDON_NAME: WarTriage
+  RUNTIME_FILES: |
+    WarTriage.mod
+    WarTriage.lua
+    WarTriage_Config.lua
+    WarTriageConfig.xml
+
+jobs:
+  release:
+    name: Package and publish GitHub Release
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Lua 5.1
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends lua5.1
+          luac5.1 -v
+
+      - name: Read and validate addon version
+        id: version
+        run: |
+          set -euo pipefail
+          version="$(
+            python3 - <<'PY'
+          import pathlib
+          import re
+          import sys
+
+          text = pathlib.Path("WarTriage.mod").read_text(encoding="utf-8")
+          match = re.search(r'<UiMod\b[^>]*\bversion="([^"]*)"', text)
+          if not match:
+              sys.exit("Could not find UiMod version in WarTriage.mod")
+          version = match.group(1).strip()
+          if not version:
+              sys.exit("Addon version is empty")
+          if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", version):
+              sys.exit(f"Addon version is not well-formed: {version!r}")
+          print(version)
+          PY
+          )"
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+          echo "Addon version: ${version}"
+
+      - name: Lua 5.1 syntax check
+        run: |
+          set -euo pipefail
+          mapfile -t lua_files < <(find . -type f -name '*.lua' ! -path './.git/*' | sort)
+          if [[ ${#lua_files[@]} -eq 0 ]]; then
+            echo "No addon .lua files found" >&2
+            exit 1
+          fi
+          for lua_file in "${lua_files[@]}"; do
+            echo "luac5.1 -p ${lua_file}"
+            luac5.1 -p "${lua_file}"
+          done
+
+      - name: Build runtime zip
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          stage="$(mktemp -d)"
+          addon_dir="${stage}/${ADDON_NAME}"
+          mkdir -p "${addon_dir}"
+
+          while IFS= read -r runtime_file; do
+            [[ -z "${runtime_file}" ]] && continue
+            if [[ ! -f "${runtime_file}" ]]; then
+              echo "Required runtime file missing: ${runtime_file}" >&2
+              exit 1
+            fi
+            cp -a "${runtime_file}" "${addon_dir}/${runtime_file}"
+          done <<< "${RUNTIME_FILES}"
+
+          zip_name="${ADDON_NAME}-${VERSION}.zip"
+          latest_zip_name="${ADDON_NAME}-latest.zip"
+          rm -f "${zip_name}" "${latest_zip_name}"
+          (
+            cd "${stage}"
+            zip -r -X "${GITHUB_WORKSPACE}/${zip_name}" "${ADDON_NAME}"
+          )
+          cp -a "${zip_name}" "${latest_zip_name}"
+          echo "Built ${zip_name} and ${latest_zip_name}"
+
+      - name: Verify zip contents
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import sys
+          import zipfile
+
+          addon = os.environ["ADDON_NAME"]
+          version = os.environ["VERSION"]
+          runtime_files = [
+              line.strip()
+              for line in os.environ["RUNTIME_FILES"].splitlines()
+              if line.strip()
+          ]
+          expected = {f"{addon}/{name}" for name in runtime_files}
+          zip_paths = [
+              f"{addon}-{version}.zip",
+              f"{addon}-latest.zip",
+          ]
+
+          forbidden_parts = {".github", "tools", ".cursor", ".git"}
+          forbidden_names = {".gitattributes", ".gitignore", ".ds_store", "thumbs.db", "desktop.ini"}
+
+          def fail(message: str) -> None:
+              print(message, file=sys.stderr)
+              sys.exit(1)
+
+          for zip_path in zip_paths:
+              if not os.path.isfile(zip_path):
+                  fail(f"Missing zip: {zip_path}")
+
+              with zipfile.ZipFile(zip_path) as zf:
+                  names = [info.filename.replace("\\", "/") for info in zf.infolist()]
+
+              files = []
+              for name in names:
+                  if name.endswith("/"):
+                      dir_name = name.rstrip("/")
+                      if dir_name != addon:
+                          fail(f"{zip_path}: unexpected directory entry {name}")
+                      continue
+                  files.append(name)
+
+              file_set = set(files)
+              missing = sorted(expected - file_set)
+              extra = sorted(file_set - expected)
+              if missing:
+                  fail(f"{zip_path}: missing runtime files: {', '.join(missing)}")
+              if extra:
+                  fail(f"{zip_path}: unexpected files: {', '.join(extra)}")
+
+              for name in files:
+                  parts = name.split("/")
+                  lower_parts = [part.lower() for part in parts]
+                  base = parts[-1]
+                  lower_base = base.lower()
+
+                  if parts[0] != addon:
+                      fail(f"{zip_path}: entry is not under {addon}/: {name}")
+                  if any(part.startswith(".") for part in parts):
+                      fail(f"{zip_path}: hidden/dev path is not allowed: {name}")
+                  if any(part in forbidden_parts for part in lower_parts):
+                      fail(f"{zip_path}: dev tooling path is not allowed: {name}")
+                  if lower_base in forbidden_names:
+                      fail(f"{zip_path}: dev file is not allowed: {name}")
+                  if lower_base.endswith(".ps1"):
+                      fail(f"{zip_path}: PowerShell script is not allowed: {name}")
+                  if lower_base.endswith((".md", ".yml", ".yaml")):
+                      fail(f"{zip_path}: non-runtime file is not allowed: {name}")
+
+              print(f"{zip_path} OK ({len(files)} runtime files)")
+          PY
+
+      - name: Publish GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+
+          version_tag="v${VERSION}"
+          version_zip="${ADDON_NAME}-${VERSION}.zip"
+          latest_zip="${ADDON_NAME}-latest.zip"
+          target_sha="${GITHUB_SHA}"
+          repo_url="https://github.com/${GITHUB_REPOSITORY}"
+
+          version_notes="$(cat <<EOF
+          WarTriage ${VERSION}
+
+          Runtime addon zip for Return of Reckoning. Extract so the folder is \`Interface/AddOns/WarTriage\`.
+
+          Stable download: [WarTriage-latest.zip](${repo_url}/releases/download/latest/WarTriage-latest.zip)
+          EOF
+          )"
+          latest_notes="$(cat <<EOF
+          Rolling WarTriage build from \`main\` (currently ${VERSION}).
+
+          Stable download: [WarTriage-latest.zip](${repo_url}/releases/download/latest/WarTriage-latest.zip)
+          Versioned download: [WarTriage-${VERSION}.zip](${repo_url}/releases/download/${version_tag}/WarTriage-${VERSION}.zip)
+          EOF
+          )"
+
+          # First publish of this version creates v<version>. Later pushes that keep
+          # the same version refresh the zip in place so CI does not fail on tags.
+          if gh release view "${version_tag}" >/dev/null 2>&1; then
+            echo "Updating existing release ${version_tag}"
+            gh release upload "${version_tag}" "${version_zip}" --clobber
+            gh release edit "${version_tag}" \
+              --title "WarTriage ${VERSION}" \
+              --notes "${version_notes}" \
+              --latest=true
+          else
+            echo "Creating release ${version_tag}"
+            gh release create "${version_tag}" "${version_zip}" \
+              --title "WarTriage ${VERSION}" \
+              --notes "${version_notes}" \
+              --target "${target_sha}" \
+              --latest=true
+          fi
+
+          # Moving latest tag/release gives testers a stable download URL.
+          git tag -f latest "${target_sha}"
+          git push origin "refs/tags/latest" --force
+
+          if gh release view latest >/dev/null 2>&1; then
+            echo "Updating existing latest release"
+            mapfile -t existing_assets < <(gh release view latest --json assets --jq '.assets[].name')
+            for asset in "${existing_assets[@]+"${existing_assets[@]}"}"; do
+              if [[ "${asset}" == "${latest_zip}" || "${asset}" == "${version_zip}" ]]; then
+                continue
+              fi
+              case "${asset}" in
+                "${ADDON_NAME}-"*.zip)
+                  echo "Removing stale latest asset ${asset}"
+                  gh release delete-asset latest "${asset}" --yes
+                  ;;
+              esac
+            done
+            gh release upload latest "${latest_zip}" "${version_zip}" --clobber
+            gh release edit latest \
+              --title "WarTriage latest (${VERSION})" \
+              --notes "${latest_notes}" \
+              --latest=false
+          else
+            echo "Creating latest release"
+            gh release create latest "${latest_zip}" "${version_zip}" \
+              --title "WarTriage latest (${VERSION})" \
+              --notes "${latest_notes}" \
+              --verify-tag \
+              --latest=false
+          fi
