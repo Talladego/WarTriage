@@ -1,0 +1,13 @@
+# Keep GitHub tag/source archives free of development tooling.
+# Runtime addon files (WarTriage.mod, Lua, XML) stay included.
+
+.cursor/ export-ignore
+.cursor/** export-ignore
+.github/ export-ignore
+.github/** export-ignore
+tools/ export-ignore
+tools/** export-ignore
+*.ps1 export-ignore
+.gitattributes export-ignore
+.gitignore export-ignore
+README.md export-ignore
