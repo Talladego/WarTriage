@@ -1,0 +1,559 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Interface xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <Scripts>
+    <Script file="WarTriage_Config.lua" />
+  </Scripts>
+  <Windows>
+    <!-- Own handlers: EA_Templates_SettingsWindowTabButton calls SettingsWindowTabbed.*. -->
+    <Button name="WarTriage_Templates_TabButton" inherits="EA_Button_Tab">
+      <Size>
+        <AbsPoint x="124" y="35" />
+      </Size>
+      <TextOffset x="0" y="0" />
+    </Button>
+
+    <Window name="WarTriageConfig" movable="true" savesettings="false" layer="secondary">
+      <Size>
+        <AbsPoint x="600" y="640" />
+      </Size>
+      <Anchors>
+        <Anchor point="center" relativePoint="center" />
+      </Anchors>
+      <EventHandlers>
+        <EventHandler event="OnInitialize" function="WarTriage_Config.Initialize" />
+        <EventHandler event="OnShown" function="WarTriage_Config.OnShown" />
+        <EventHandler event="OnHidden" function="WindowUtils.OnHidden" />
+        <EventHandler event="OnKeyEscape" function="WarTriage_Config.OnCancel" />
+      </EventHandlers>
+      <Windows>
+        <Window name="$parentBackground" inherits="EA_Window_DefaultBackgroundFrame" />
+        <Window name="$parentTitleBar" inherits="EA_TitleBar_Default" />
+        <DynamicImage name="$parentWindowImage" inherits="EA_Default_SettingsImage" />
+        <Button name="$parentClose" inherits="EA_Button_DefaultWindowClose">
+          <EventHandlers>
+            <EventHandler event="OnLButtonUp" function="WarTriage_Config.OnCancel" />
+          </EventHandlers>
+        </Button>
+
+        <Window name="$parentButtonBackground" inherits="EA_Window_DefaultButtonBottomFrame" layer="background">
+          <Size>
+            <AbsPoint x="0" y="75" />
+          </Size>
+        </Window>
+
+        <Window name="$parentTabButtons">
+          <Size>
+            <AbsPoint x="600" y="35" />
+          </Size>
+          <Anchors>
+            <Anchor point="bottomleft" relativePoint="topleft" relativeTo="$parentTitleBar" />
+            <Anchor point="bottomright" relativePoint="topright" relativeTo="$parentTitleBar" />
+          </Anchors>
+          <FullResizeImage name="$parentBackground" inherits="EA_FullResizeImage_MetalFill">
+            <Anchors>
+              <Anchor point="topleft" relativePoint="topleft" relativeTo="$parent" />
+              <Anchor point="bottomright" relativePoint="bottomright" relativeTo="$parent" />
+            </Anchors>
+          </FullResizeImage>
+          <Windows>
+            <Window name="$parentSeparatorLeft" inherits="EA_Window_TabSeparatorLeftSide" layer="background" popable="false">
+              <Anchors>
+                <Anchor point="bottomleft" relativePoint="bottomleft">
+                  <AbsPoint x="0" y="-6" />
+                </Anchor>
+                <Anchor point="bottomleft" relativePoint="topright" relativeTo="$parentInfo">
+                  <AbsPoint x="0" y="-6" />
+                </Anchor>
+              </Anchors>
+            </Window>
+            <Button name="$parentInfo" inherits="WarTriage_Templates_TabButton" id="1">
+              <Anchors>
+                <Anchor point="topleft" relativePoint="topleft">
+                  <AbsPoint x="25" y="0" />
+                </Anchor>
+              </Anchors>
+              <EventHandlers>
+                <EventHandler event="OnLButtonUp" function="WarTriage_Config.OnTabInfo" />
+              </EventHandlers>
+            </Button>
+            <Button name="$parentSettings" inherits="WarTriage_Templates_TabButton" id="2">
+              <Anchors>
+                <Anchor point="right" relativePoint="left" relativeTo="$parentInfo">
+                  <AbsPoint x="0" y="0" />
+                </Anchor>
+              </Anchors>
+              <EventHandlers>
+                <EventHandler event="OnLButtonUp" function="WarTriage_Config.OnTabSettings" />
+              </EventHandlers>
+            </Button>
+            <Button name="$parentTriage" inherits="WarTriage_Templates_TabButton" id="3">
+              <Anchors>
+                <Anchor point="right" relativePoint="left" relativeTo="$parentSettings">
+                  <AbsPoint x="0" y="0" />
+                </Anchor>
+              </Anchors>
+              <EventHandlers>
+                <EventHandler event="OnLButtonUp" function="WarTriage_Config.OnTabTriage" />
+              </EventHandlers>
+            </Button>
+            <Window name="$parentSeparatorRight" inherits="EA_Window_TabSeparatorRightSide" layer="background" popable="false">
+              <Anchors>
+                <Anchor point="bottomright" relativePoint="topleft" relativeTo="$parentTriage">
+                  <AbsPoint x="0" y="-6" />
+                </Anchor>
+                <Anchor point="bottomright" relativePoint="bottomright">
+                  <AbsPoint x="0" y="-6" />
+                </Anchor>
+              </Anchors>
+            </Window>
+          </Windows>
+        </Window>
+
+        <Window name="$parentInfo">
+          <Size>
+            <AbsPoint x="560" y="430" />
+          </Size>
+          <Anchors>
+            <Anchor point="bottomleft" relativePoint="topleft" relativeTo="$parentTabButtons">
+              <AbsPoint x="20" y="10" />
+            </Anchor>
+          </Anchors>
+          <Windows>
+            <FullResizeImage name="$parentBackground" inherits="SettingsSectionBackground" />
+            <Label name="$parentTitle" inherits="EA_Settings_SectionTitle">
+              <Size>
+                <AbsPoint x="400" y="25" />
+              </Size>
+              <Anchors>
+                <Anchor point="topleft" relativePoint="topleft">
+                  <AbsPoint x="10" y="10" />
+                </Anchor>
+              </Anchors>
+            </Label>
+            <Label name="$parentBody" font="font_default_text_small" wordwrap="true" textalign="left" maxchars="2048">
+              <Size>
+                <AbsPoint x="530" y="370" />
+              </Size>
+              <Anchors>
+                <Anchor point="topleft" relativePoint="topleft">
+                  <AbsPoint x="16" y="42" />
+                </Anchor>
+              </Anchors>
+            </Label>
+          </Windows>
+        </Window>
+
+        <Window name="$parentSettings">
+          <Size>
+            <AbsPoint x="560" y="430" />
+          </Size>
+          <Anchors>
+            <Anchor point="bottomleft" relativePoint="topleft" relativeTo="$parentTabButtons">
+              <AbsPoint x="20" y="10" />
+            </Anchor>
+          </Anchors>
+          <Windows>
+            <FullResizeImage name="$parentBackground" inherits="SettingsSectionBackground" />
+            <Label name="$parentTitle" inherits="EA_Settings_SectionTitle">
+              <Size>
+                <AbsPoint x="400" y="25" />
+              </Size>
+              <Anchors>
+                <Anchor point="topleft" relativePoint="topleft">
+                  <AbsPoint x="10" y="10" />
+                </Anchor>
+              </Anchors>
+            </Label>
+            <Window name="$parentEnabled" inherits="EA_LabelCheckButton">
+              <Anchors>
+                <Anchor point="topleft" relativePoint="topleft">
+                  <AbsPoint x="20" y="48" />
+                </Anchor>
+              </Anchors>
+              <EventHandlers>
+                <EventHandler event="OnInitialize" function="EA_LabelCheckButton.Initialize" />
+                <EventHandler event="OnLButtonUp" function="WarTriage_Config.OnToggleEnabled" />
+              </EventHandlers>
+            </Window>
+            <Window name="$parentLosCheck" inherits="EA_LabelCheckButton">
+              <Anchors>
+                <Anchor point="topleft" relativePoint="topleft">
+                  <AbsPoint x="20" y="80" />
+                </Anchor>
+              </Anchors>
+              <EventHandlers>
+                <EventHandler event="OnInitialize" function="EA_LabelCheckButton.Initialize" />
+                <EventHandler event="OnLButtonUp" function="WarTriage_Config.OnToggleLosCheck" />
+              </EventHandlers>
+            </Window>
+            <Window name="$parentRangeCheck" inherits="EA_LabelCheckButton">
+              <Anchors>
+                <Anchor point="topleft" relativePoint="topleft">
+                  <AbsPoint x="20" y="112" />
+                </Anchor>
+              </Anchors>
+              <EventHandlers>
+                <EventHandler event="OnInitialize" function="EA_LabelCheckButton.Initialize" />
+                <EventHandler event="OnLButtonUp" function="WarTriage_Config.OnToggleRangeCheck" />
+              </EventHandlers>
+            </Window>
+            <Window name="$parentOwnPartyOnly" inherits="EA_LabelCheckButton">
+              <Anchors>
+                <Anchor point="topleft" relativePoint="topleft">
+                  <AbsPoint x="20" y="144" />
+                </Anchor>
+              </Anchors>
+              <EventHandlers>
+                <EventHandler event="OnInitialize" function="EA_LabelCheckButton.Initialize" />
+                <EventHandler event="OnLButtonUp" function="WarTriage_Config.OnToggleOwnPartyOnly" />
+              </EventHandlers>
+            </Window>
+            <Window name="$parentIgnoreDead" inherits="EA_LabelCheckButton">
+              <Anchors>
+                <Anchor point="topleft" relativePoint="topleft">
+                  <AbsPoint x="20" y="176" />
+                </Anchor>
+              </Anchors>
+              <EventHandlers>
+                <EventHandler event="OnInitialize" function="EA_LabelCheckButton.Initialize" />
+                <EventHandler event="OnLButtonUp" function="WarTriage_Config.OnToggleIgnoreDead" />
+              </EventHandlers>
+            </Window>
+            <Window name="$parentIgnoreIgnoredPlayers" inherits="EA_LabelCheckButtonWide">
+              <Anchors>
+                <Anchor point="topleft" relativePoint="topleft">
+                  <AbsPoint x="20" y="208" />
+                </Anchor>
+              </Anchors>
+              <EventHandlers>
+                <EventHandler event="OnInitialize" function="EA_LabelCheckButton.Initialize" />
+                <EventHandler event="OnLButtonUp" function="WarTriage_Config.OnToggleIgnoreIgnoredPlayers" />
+              </EventHandlers>
+            </Window>
+            <Window name="$parentFavorFriends" inherits="EA_LabelCheckButtonWide">
+              <Anchors>
+                <Anchor point="topleft" relativePoint="topleft">
+                  <AbsPoint x="20" y="240" />
+                </Anchor>
+              </Anchors>
+              <EventHandlers>
+                <EventHandler event="OnInitialize" function="EA_LabelCheckButton.Initialize" />
+                <EventHandler event="OnLButtonUp" function="WarTriage_Config.OnToggleFavorFriends" />
+              </EventHandlers>
+            </Window>
+            <Window name="$parentGlowEffects" inherits="EA_LabelCheckButton">
+              <Anchors>
+                <Anchor point="topleft" relativePoint="topleft">
+                  <AbsPoint x="20" y="272" />
+                </Anchor>
+              </Anchors>
+              <EventHandlers>
+                <EventHandler event="OnInitialize" function="EA_LabelCheckButton.Initialize" />
+                <EventHandler event="OnLButtonUp" function="WarTriage_Config.OnToggleGlowEffects" />
+              </EventHandlers>
+            </Window>
+            <Window name="$parentAutoTargetOwnParty" inherits="EA_LabelCheckButtonWide">
+              <Anchors>
+                <Anchor point="topleft" relativePoint="topleft">
+                  <AbsPoint x="20" y="304" />
+                </Anchor>
+              </Anchors>
+              <EventHandlers>
+                <EventHandler event="OnInitialize" function="EA_LabelCheckButton.Initialize" />
+                <EventHandler event="OnLButtonUp" function="WarTriage_Config.OnToggleAutoTargetOwnParty" />
+              </EventHandlers>
+            </Window>
+            <Window name="$parentManualLock" inherits="EA_LabelCheckButton">
+              <Anchors>
+                <Anchor point="topleft" relativePoint="topleft">
+                  <AbsPoint x="20" y="336" />
+                </Anchor>
+              </Anchors>
+              <EventHandlers>
+                <EventHandler event="OnInitialize" function="EA_LabelCheckButton.Initialize" />
+                <EventHandler event="OnLButtonUp" function="WarTriage_Config.OnToggleManualLock" />
+              </EventHandlers>
+            </Window>
+            <Label name="$parentManualLockDurationLabel" font="font_default_text" textalign="left" maxchars="64">
+              <Size>
+                <AbsPoint x="340" y="24" />
+              </Size>
+              <Anchors>
+                <Anchor point="topleft" relativePoint="topleft">
+                  <AbsPoint x="20" y="376" />
+                </Anchor>
+              </Anchors>
+            </Label>
+            <EditBox name="$parentManualLockDurationEdit" inherits="EA_EditBox_DefaultFrame" input="numbers" maxchars="3" handleinput="true">
+              <Size>
+                <AbsPoint x="80" y="28" />
+              </Size>
+              <Anchors>
+                <Anchor point="topleft" relativePoint="topleft">
+                  <AbsPoint x="380" y="372" />
+                </Anchor>
+              </Anchors>
+            </EditBox>
+          </Windows>
+        </Window>
+
+        <Window name="$parentTriage">
+          <Size>
+            <AbsPoint x="560" y="430" />
+          </Size>
+          <Anchors>
+            <Anchor point="bottomleft" relativePoint="topleft" relativeTo="$parentTabButtons">
+              <AbsPoint x="20" y="10" />
+            </Anchor>
+          </Anchors>
+          <Windows>
+            <FullResizeImage name="$parentBackground" inherits="SettingsSectionBackground" />
+            <Label name="$parentTitle" inherits="EA_Settings_SectionTitle">
+              <Size>
+                <AbsPoint x="400" y="25" />
+              </Size>
+              <Anchors>
+                <Anchor point="topleft" relativePoint="topleft">
+                  <AbsPoint x="10" y="10" />
+                </Anchor>
+              </Anchors>
+            </Label>
+            <Label name="$parentInfo" font="font_default_text_small" wordwrap="true" textalign="left" maxchars="256">
+              <Size>
+                <AbsPoint x="530" y="24" />
+              </Size>
+              <Anchors>
+                <Anchor point="topleft" relativePoint="topleft">
+                  <AbsPoint x="16" y="40" />
+                </Anchor>
+              </Anchors>
+            </Label>
+            <Label name="$parentHurtThresholdLabel" font="font_default_text" textalign="left" maxchars="80">
+              <Size>
+                <AbsPoint x="450" y="24" />
+              </Size>
+              <Anchors>
+                <Anchor point="topleft" relativePoint="topleft">
+                  <AbsPoint x="20" y="76" />
+                </Anchor>
+              </Anchors>
+            </Label>
+            <EditBox name="$parentHurtThresholdEdit" inherits="EA_EditBox_DefaultFrame" input="numbers" maxchars="3" handleinput="true">
+              <Size>
+                <AbsPoint x="80" y="28" />
+              </Size>
+              <Anchors>
+                <Anchor point="topleft" relativePoint="topleft">
+                  <AbsPoint x="475" y="72" />
+                </Anchor>
+              </Anchors>
+            </EditBox>
+            <Label name="$parentRezSafetyLabel" font="font_default_text" textalign="left" maxchars="80">
+              <Size>
+                <AbsPoint x="450" y="24" />
+              </Size>
+              <Anchors>
+                <Anchor point="topleft" relativePoint="topleft">
+                  <AbsPoint x="20" y="112" />
+                </Anchor>
+              </Anchors>
+            </Label>
+            <EditBox name="$parentRezSafetyEdit" inherits="EA_EditBox_DefaultFrame" input="numbers" maxchars="3" handleinput="true">
+              <Size>
+                <AbsPoint x="80" y="28" />
+              </Size>
+              <Anchors>
+                <Anchor point="topleft" relativePoint="topleft">
+                  <AbsPoint x="475" y="108" />
+                </Anchor>
+              </Anchors>
+            </EditBox>
+            <Label name="$parentCurrentTitle" inherits="EA_Settings_SectionTitle">
+              <Size>
+                <AbsPoint x="400" y="25" />
+              </Size>
+              <Anchors>
+                <Anchor point="topleft" relativePoint="topleft">
+                  <AbsPoint x="10" y="156" />
+                </Anchor>
+              </Anchors>
+            </Label>
+            <Label name="$parentRecommendedLabel" font="font_default_text" textalign="left" maxchars="64">
+              <Size>
+                <AbsPoint x="140" y="22" />
+              </Size>
+              <Anchors>
+                <Anchor point="topleft" relativePoint="topleft">
+                  <AbsPoint x="20" y="192" />
+                </Anchor>
+              </Anchors>
+            </Label>
+            <Label name="$parentRecommendedValue" font="font_default_text" textalign="left" maxchars="80">
+              <Size>
+                <AbsPoint x="380" y="22" />
+              </Size>
+              <Anchors>
+                <Anchor point="topleft" relativePoint="topleft">
+                  <AbsPoint x="160" y="192" />
+                </Anchor>
+              </Anchors>
+            </Label>
+            <Label name="$parentHealthLabel" font="font_default_text" textalign="left" maxchars="64">
+              <Size>
+                <AbsPoint x="140" y="22" />
+              </Size>
+              <Anchors>
+                <Anchor point="topleft" relativePoint="topleft">
+                  <AbsPoint x="20" y="220" />
+                </Anchor>
+              </Anchors>
+            </Label>
+            <Label name="$parentHealthValue" font="font_default_text" textalign="left" maxchars="80">
+              <Size>
+                <AbsPoint x="380" y="22" />
+              </Size>
+              <Anchors>
+                <Anchor point="topleft" relativePoint="topleft">
+                  <AbsPoint x="160" y="220" />
+                </Anchor>
+              </Anchors>
+            </Label>
+            <Label name="$parentProjectedLabel" font="font_default_text" textalign="left" maxchars="64">
+              <Size>
+                <AbsPoint x="140" y="22" />
+              </Size>
+              <Anchors>
+                <Anchor point="topleft" relativePoint="topleft">
+                  <AbsPoint x="20" y="248" />
+                </Anchor>
+              </Anchors>
+            </Label>
+            <Label name="$parentProjectedValue" font="font_default_text" textalign="left" maxchars="80">
+              <Size>
+                <AbsPoint x="380" y="22" />
+              </Size>
+              <Anchors>
+                <Anchor point="topleft" relativePoint="topleft">
+                  <AbsPoint x="160" y="248" />
+                </Anchor>
+              </Anchors>
+            </Label>
+            <Label name="$parentConditionLabel" font="font_default_text" textalign="left" maxchars="64">
+              <Size>
+                <AbsPoint x="140" y="22" />
+              </Size>
+              <Anchors>
+                <Anchor point="topleft" relativePoint="topleft">
+                  <AbsPoint x="20" y="276" />
+                </Anchor>
+              </Anchors>
+            </Label>
+            <Label name="$parentConditionValue" font="font_default_text" textalign="left" maxchars="80">
+              <Size>
+                <AbsPoint x="380" y="22" />
+              </Size>
+              <Anchors>
+                <Anchor point="topleft" relativePoint="topleft">
+                  <AbsPoint x="160" y="276" />
+                </Anchor>
+              </Anchors>
+            </Label>
+            <Label name="$parentReasonLabel" font="font_default_text" textalign="left" maxchars="64">
+              <Size>
+                <AbsPoint x="140" y="22" />
+              </Size>
+              <Anchors>
+                <Anchor point="topleft" relativePoint="topleft">
+                  <AbsPoint x="20" y="304" />
+                </Anchor>
+              </Anchors>
+            </Label>
+            <Label name="$parentReasonValue" font="font_default_text" wordwrap="true" textalign="left" maxchars="96">
+              <Size>
+                <AbsPoint x="380" y="44" />
+              </Size>
+              <Anchors>
+                <Anchor point="topleft" relativePoint="topleft">
+                  <AbsPoint x="160" y="304" />
+                </Anchor>
+              </Anchors>
+            </Label>
+            <Label name="$parentRezLabel" font="font_default_text" textalign="left" maxchars="64">
+              <Size>
+                <AbsPoint x="140" y="22" />
+              </Size>
+              <Anchors>
+                <Anchor point="topleft" relativePoint="topleft">
+                  <AbsPoint x="20" y="356" />
+                </Anchor>
+              </Anchors>
+            </Label>
+            <Label name="$parentRezValue" font="font_default_text" wordwrap="true" textalign="left" maxchars="96">
+              <Size>
+                <AbsPoint x="380" y="44" />
+              </Size>
+              <Anchors>
+                <Anchor point="topleft" relativePoint="topleft">
+                  <AbsPoint x="160" y="356" />
+                </Anchor>
+              </Anchors>
+            </Label>
+          </Windows>
+        </Window>
+
+        <Button name="$parentResetButton" inherits="EA_Button_DefaultResizeable">
+          <Size>
+            <AbsPoint x="150" y="32" />
+          </Size>
+          <Anchors>
+            <Anchor point="bottomleft" relativePoint="bottomleft" relativeTo="WarTriageConfig">
+              <AbsPoint x="20" y="-10" />
+            </Anchor>
+          </Anchors>
+          <EventHandlers>
+            <EventHandler event="OnLButtonUp" function="WarTriage_Config.ResetToDefaults" />
+          </EventHandlers>
+        </Button>
+        <Button name="$parentOkayButton" inherits="EA_Button_DefaultResizeable">
+          <Size>
+            <AbsPoint x="120" y="32" />
+          </Size>
+          <Anchors>
+            <Anchor point="right" relativePoint="left" relativeTo="$parentResetButton">
+              <AbsPoint x="8" y="0" />
+            </Anchor>
+          </Anchors>
+          <EventHandlers>
+            <EventHandler event="OnLButtonUp" function="WarTriage_Config.OnOkay" />
+          </EventHandlers>
+        </Button>
+        <Button name="$parentApplyButton" inherits="EA_Button_DefaultResizeable">
+          <Size>
+            <AbsPoint x="120" y="32" />
+          </Size>
+          <Anchors>
+            <Anchor point="right" relativePoint="left" relativeTo="$parentOkayButton">
+              <AbsPoint x="8" y="0" />
+            </Anchor>
+          </Anchors>
+          <EventHandlers>
+            <EventHandler event="OnLButtonUp" function="WarTriage_Config.OnApply" />
+          </EventHandlers>
+        </Button>
+        <Button name="$parentCancelButton" inherits="EA_Button_DefaultResizeable">
+          <Size>
+            <AbsPoint x="120" y="32" />
+          </Size>
+          <Anchors>
+            <Anchor point="right" relativePoint="left" relativeTo="$parentApplyButton">
+              <AbsPoint x="8" y="0" />
+            </Anchor>
+          </Anchors>
+          <EventHandlers>
+            <EventHandler event="OnLButtonUp" function="WarTriage_Config.OnCancel" />
+          </EventHandlers>
+        </Button>
+      </Windows>
+    </Window>
+  </Windows>
+</Interface>

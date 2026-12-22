@@ -6,15 +6,23 @@
 -- Local variables 
 ----------------------------------------------------------------
 
-local VERSION = 3.09
-local MIN_RANK_CROSSOVER = 5
-local MAX_RANK_CROSSOVER = 30
-local DEFAULT_RANK_CROSSOVER = 15
+local VERSION = 3.11
 local DEFAULT_REZ_SAFETY_THRESHOLD = 90
-local REZ_SAFETY_RANK_SCALE = 10
-local REZ_SAFETY_DAMAGE_SCALE = 2
-local REZ_SAFETY_MAX_URGENCY = 10
-local REZ_SAFETY_URGENCY_RANK_FACTOR = 0.05
+local PROJECT_SECONDS = 1.5
+local HISTORY_WINDOW_SECONDS = 4
+local PRESSURE_RATE = 8
+local PRESSURE_HP = 70
+local RECENT_DAMAGE_SECONDS = 3
+local EMERGENCY_HP = 30
+local EMERGENCY_PROJECTED_HP = 18
+local BURST_RATE = 18
+local HIGH_URGENCY_HP = 55
+local HIGH_URGENCY_PROJECTED_HP = 40
+local MAINTENANCE_HP = 85
+local RECOVERY_HEAL_RATE = 6
+local SWITCH_MARGIN = 8
+local REZ_DAMAGE_SAFETY_SCALE = 1.2
+local REZ_DAMAGE_SAFETY_CAP = 10
 local WARTRIAGE_MACRO_NAME = "WarTriage"
 local WARTRIAGE_MACRO_TEXT = ""
 local WARTRIAGE_MACRO_ICON = 20087
@@ -33,15 +41,15 @@ local TARGET_REFRESH_INTERVAL = TIME_DELAY
 local HEALTH_HISTORY_STALE_SECONDS = 10
 local RECENT_REZ_GRACE_PERIOD = 4
 local DAMAGE_RATE_DECAY_PER_SECOND = 1.2
-local MAX_DAMAGE_URGENCY_BONUS = 40
-local DAMAGE_URGENCY_SCALE = 3
-local RECENT_REZ_URGENCY_PENALTY = 20
+local RECENT_REZ_NEED_PENALTY = 12
 local FRIEND_HP_BIAS = 25
 local PARTY_AUTO_TARGET_THROTTLE = 0.25
 local TRACE_LOG_LIMIT = 150
 local TRACE_DUMP_TO_CHAT_LIMIT = 20
 local WARTRIAGE_CHAT_PREFIX_TEXT = "WarTriage"
 local WARTRIAGE_CHAT_PREFIX_COLOR = { 0, 255, 255 }
+local WARTRIAGE_CHAT_LINK_DATA = "WT:"
+local WARTRIAGE_CHAT_LINK_TAG = L"WT:"
 local WARTRIAGE_DISABLED_TINT = { 125, 125, 125 }
 local WARTRIAGE_ENABLED_TINT = { 255, 255, 255 }
 local HEALER = L"HEALER"
@@ -67,6 +75,8 @@ local loadingEndEventRegistered = false
 local activeEventsRegistered = false
 local macroTooltipHookInstalled = false
 local actionButtonHooksInstalled = false
+local orgChatHyperLinkLButtonUp = nil
+local chatLinkHookInstalled = false
 local hotbarEventRegistered = false
 local ensureMacroAvailable
 
@@ -192,36 +202,6 @@ local TERROR_EFFECT_IDS = {
 	[23897] = true,
 	[27008] = true,
 }
-
-local function normalizePriorityRank(rank)
-	rank = tonumber(rank) or 5
-	if rank < 1 then return 1 end
-	if rank > 5 then return 5 end
-	return mathFloor(rank)
-end
-
-local function getPlayerPriorityRank(player)
-	if not player or not WarTriage.Settings then
-		return 5
-	end
-
-	local settings = WarTriage.Settings
-	if player.name == WarTriage.Player.name then
-		return normalizePriorityRank(settings.prioSelf)
-	end
-
-	if player.archeType == HEALER then
-		return normalizePriorityRank(settings.prioHealer)
-	elseif player.archeType == RANGED_DPS then
-		return normalizePriorityRank(settings.prioRangedDps)
-	elseif player.archeType == MELEE_DPS then
-		return normalizePriorityRank(settings.prioMeleeDps)
-	elseif player.archeType == TANK then
-		return normalizePriorityRank(settings.prioTank)
-	end
-
-	return 5
-end
 
 local function getSelectionRouteName(player)
 	if not player then return "unknown" end
@@ -510,6 +490,10 @@ local function traceSelectionDecision(routeName, player)
 		.. formatCandidateTrace(WarTriage.CurrentFriendlyTarget)
 		.. L"; macroTarget="
 		.. formatTraceName(WarTriage.PlayerTarget)
+		.. L"; condition="
+		.. toWString(WarTriage.TriageState and WarTriage.TriageState.condition or "")
+		.. L"; reason="
+		.. toWString(WarTriage.TriageState and WarTriage.TriageState.reason or "")
 		.. getTraceContextSuffix()
 	)
 end
@@ -617,22 +601,20 @@ local function getWarTriageMacroTooltipQueuedLine()
 	return L"Queued: " .. macroName
 end
 
-local function getWarTriageMacroTooltipPrioritySummary()
+local function getWarTriageMacroTooltipThresholdSummary()
 	return towstring("Hurt < "
 		.. tostring(tonumber(WarTriage.Settings.hurtThreshold) or 100)
 		.. "%, rez safety "
 		.. tostring(tonumber(WarTriage.Settings.rezSafetyThreshold) or DEFAULT_REZ_SAFETY_THRESHOLD)
-		.. "%, crossover "
-		.. tostring(tonumber(WarTriage.Settings.rankCrossover) or DEFAULT_RANK_CROSSOVER))
+		.. "%")
 end
 
-local function getWarTriageMacroTooltipRankSummary()
-	return towstring("Ranks S/H/R/M/T "
-		.. tostring(normalizePriorityRank(WarTriage.Settings.prioSelf)) .. "/"
-		.. tostring(normalizePriorityRank(WarTriage.Settings.prioHealer)) .. "/"
-		.. tostring(normalizePriorityRank(WarTriage.Settings.prioRangedDps)) .. "/"
-		.. tostring(normalizePriorityRank(WarTriage.Settings.prioMeleeDps)) .. "/"
-		.. tostring(normalizePriorityRank(WarTriage.Settings.prioTank)))
+local function getWarTriageMacroTooltipTriageSummary()
+	local state = WarTriage.TriageState
+	if not state or not state.condition or state.condition == "" then
+		return L"Triage: waiting for a recommendation"
+	end
+	return towstring("Triage: " .. tostring(state.condition) .. " - " .. tostring(state.reason or ""))
 end
 
 local function getWarTriageMacroTooltipSettingsLineOne()
@@ -761,10 +743,10 @@ local function createWarTriageRichMacroTooltip(mouseoverWindow, anchor)
 	Tooltips.SetTooltipText(3, Tooltips.COLUMN_LEFT or 1, getWarTriageMacroTooltipDescription())
 	setDefaultTooltipRowColor(3, Tooltips.COLUMN_LEFT or 1, headingColor)
 
-	Tooltips.SetTooltipText(4, Tooltips.COLUMN_LEFT or 1, getWarTriageMacroTooltipPrioritySummary())
+	Tooltips.SetTooltipText(4, Tooltips.COLUMN_LEFT or 1, getWarTriageMacroTooltipThresholdSummary())
 	setDefaultTooltipRowColor(4, Tooltips.COLUMN_LEFT or 1, bodyColor)
 
-	Tooltips.SetTooltipText(5, Tooltips.COLUMN_LEFT or 1, getWarTriageMacroTooltipRankSummary())
+	Tooltips.SetTooltipText(5, Tooltips.COLUMN_LEFT or 1, getWarTriageMacroTooltipTriageSummary())
 	setDefaultTooltipRowColor(5, Tooltips.COLUMN_LEFT or 1, bodyColor)
 
 	Tooltips.SetTooltipText(6, Tooltips.COLUMN_LEFT or 1, getWarTriageMacroTooltipSettingsLineOne())
@@ -838,7 +820,10 @@ end
 
 local function getChatPrefixWString(includeSpace)
 	local r, g, b = WARTRIAGE_CHAT_PREFIX_COLOR[1], WARTRIAGE_CHAT_PREFIX_COLOR[2], WARTRIAGE_CHAT_PREFIX_COLOR[3]
-	local coloredPartRaw = string.format("<LINK data=\"0\" color=\"%d,%d,%d\" text=\"%s\">", r, g, b, WARTRIAGE_CHAT_PREFIX_TEXT)
+	local coloredPartRaw = string.format(
+		"<LINK data=\"%s\" color=\"%d,%d,%d\" text=\"%s\">",
+		WARTRIAGE_CHAT_LINK_DATA, r, g, b, WARTRIAGE_CHAT_PREFIX_TEXT
+	)
 	local prefix = L"[" .. towstring(coloredPartRaw) .. L"]"
 	if includeSpace then
 		prefix = prefix .. L" "
@@ -913,6 +898,16 @@ WarTriage.Players = {}
 WarTriage.PlayerDistances = {}
 WarTriage.RezEffectCache = {}
 WarTriage.PlayerHealthHistory = {}
+WarTriage.TriageState = {
+	name = L"",
+	health = 100,
+	projected = 100,
+	archeType = L"",
+	condition = "",
+	reason = "",
+	rezStatus = "",
+	need = 0,
+}
 WarTriage.OwnPartyTargetEvents = {}
 WarTriage.AutoTargetState = {
 	pendingName = L"",
@@ -978,14 +973,8 @@ local function migrateSettings(settings)
 	settings = type(settings) == "table" and settings or {}
 	local oldVersion = tonumber(settings.version) or 0
 
-	if settings.prioSelf == nil or oldVersion < 3.0 then
+	if oldVersion < 3.0 then
 		settings.hurtThreshold = settings.hurtThreshold or settings.playerTargetPct or 100
-		settings.rankCrossover = settings.rankCrossover or DEFAULT_RANK_CROSSOVER
-		settings.prioSelf = settings.prioSelf or 1
-		settings.prioHealer = settings.prioHealer or 2
-		settings.prioRangedDps = settings.prioRangedDps or 3
-		settings.prioMeleeDps = settings.prioMeleeDps or 4
-		settings.prioTank = settings.prioTank or 5
 	end
 
 	if settings.rezSafetyThreshold == nil then
@@ -998,19 +987,6 @@ end
 local function normalizeSettings(settings)
 	settings.hurtThreshold = clampHealthPercent(settings.hurtThreshold or 100)
 	settings.rezSafetyThreshold = clampHealthPercent(settings.rezSafetyThreshold or DEFAULT_REZ_SAFETY_THRESHOLD)
-
-	settings.rankCrossover = tonumber(settings.rankCrossover) or DEFAULT_RANK_CROSSOVER
-	if settings.rankCrossover < MIN_RANK_CROSSOVER then
-		settings.rankCrossover = MIN_RANK_CROSSOVER
-	elseif settings.rankCrossover > MAX_RANK_CROSSOVER then
-		settings.rankCrossover = MAX_RANK_CROSSOVER
-	end
-
-	settings.prioSelf = normalizePriorityRank(settings.prioSelf)
-	settings.prioHealer = normalizePriorityRank(settings.prioHealer)
-	settings.prioRangedDps = normalizePriorityRank(settings.prioRangedDps)
-	settings.prioMeleeDps = normalizePriorityRank(settings.prioMeleeDps)
-	settings.prioTank = normalizePriorityRank(settings.prioTank)
 
 	settings.manualOverrideDuration = tonumber(settings.manualOverrideDuration) or 4
 	if settings.manualOverrideDuration < 0 then
@@ -1049,6 +1025,14 @@ local function resetRuntimeState()
 	WarTriage.PlayerDistances = {}
 	WarTriage.RezEffectCache = {}
 	WarTriage.PlayerHealthHistory = {}
+	WarTriage.TriageState.name = L""
+	WarTriage.TriageState.health = 100
+	WarTriage.TriageState.projected = 100
+	WarTriage.TriageState.archeType = L""
+	WarTriage.TriageState.condition = ""
+	WarTriage.TriageState.reason = ""
+	WarTriage.TriageState.rezStatus = ""
+	WarTriage.TriageState.need = 0
 	WarTriage.OwnPartyTargetEvents = {}
 	WarTriage.PlayerTarget = L""
 	WarTriage.CurrentFriendlyTarget.name = L""
@@ -1118,11 +1102,31 @@ local function getPlayerHealthHistory(name)
 		health = nil,
 		lastUpdateTime = currentTime,
 		lastSeenTime = currentTime,
+		lastDamageTime = 0,
 		damageRate = 0,
+		healRate = 0,
+		prevDamageRate = 0,
+		accel = 0,
+		samples = {},
+		pressureSeconds = 0,
 		recentlyRezzedUntil = 0,
 	}
 	WarTriage.PlayerHealthHistory[name] = history
 	return history
+end
+
+local function historyUnderPressure(history)
+	if not history then
+		return false
+	end
+	local damageRate = history.damageRate or 0
+	if damageRate >= PRESSURE_RATE then
+		return true
+	end
+	if history.lastDamageTime and (currentTime - history.lastDamageTime) <= RECENT_DAMAGE_SECONDS then
+		return (history.health or 100) <= PRESSURE_HP and damageRate > 0
+	end
+	return false
 end
 
 local function updatePlayerHealthHistory(player)
@@ -1138,15 +1142,26 @@ local function updatePlayerHealthHistory(player)
 			history.recentlyRezzedUntil = now + RECENT_REZ_GRACE_PERIOD
 		end
 
+		history.prevDamageRate = history.damageRate or 0
 		if player.health < lastHealth then
 			local damageRate = (lastHealth - player.health) / dt
 			local previousRate = history.damageRate or 0
 			history.damageRate = mathMax(damageRate, (previousRate * 0.4) + (damageRate * 0.6))
+			history.healRate = 0
+			history.lastDamageTime = now
 		elseif player.health > lastHealth then
 			local healRate = (player.health - lastHealth) / dt
 			local previousRate = history.damageRate or 0
+			history.healRate = healRate
 			history.damageRate = mathMax(0, previousRate - healRate)
 		end
+		history.accel = (history.damageRate or 0) - (history.prevDamageRate or 0)
+	end
+
+	history.samples = history.samples or {}
+	history.samples[#history.samples + 1] = { t = now, hp = player.health }
+	while history.samples[1] and (now - history.samples[1].t) > HISTORY_WINDOW_SECONDS do
+		table.remove(history.samples, 1)
 	end
 
 	history.health = player.health
@@ -1164,6 +1179,19 @@ local function decayPlayerHealthHistory(elapsed)
 			if history.damageRate < 0.05 then
 				history.damageRate = 0
 			end
+		end
+		if history.healRate and history.healRate > 0 then
+			history.healRate = history.healRate * decayFactor
+			if history.healRate < 0.05 then
+				history.healRate = 0
+			end
+		end
+		if history.accel then
+			history.accel = history.accel * decayFactor
+		end
+		history.pressureSeconds = (history.pressureSeconds or 0) * decayFactor
+		if historyUnderPressure(history) then
+			history.pressureSeconds = history.pressureSeconds + elapsed
 		end
 	end
 end
@@ -1186,66 +1214,253 @@ local function cleanupPlayerHealthHistory(activePlayers)
 	end
 end
 
-local function getPlayerDangerScore(player)
-	if not player then return -1 end
-
-	local score = 100 - clampHealthPercent(player.health)
+local function getProjectedHealth(player)
+	if not player then
+		return 100
+	end
 	local history = WarTriage.PlayerHealthHistory[player.name]
-	if not history then
-		return score
+	local damageRate = history and history.damageRate or 0
+	local healRate = history and history.healRate or 0
+	local projected = player.health - (damageRate * PROJECT_SECONDS) + (healRate * PROJECT_SECONDS * 0.5)
+	if history and history.samples and #history.samples >= 2 then
+		local first = history.samples[1]
+		local last = history.samples[#history.samples]
+		local span = (last.t or 0) - (first.t or 0)
+		if span > 0.4 then
+			local slope = ((last.hp or player.health) - (first.hp or player.health)) / span
+			local sampleProjected = player.health + (slope * PROJECT_SECONDS)
+			projected = (projected * 0.6) + (sampleProjected * 0.4)
+		end
 	end
-
-	score = score + mathMin(MAX_DAMAGE_URGENCY_BONUS, (history.damageRate or 0) * DAMAGE_URGENCY_SCALE)
-	if history.recentlyRezzedUntil and history.recentlyRezzedUntil > currentTime then
-		score = score - RECENT_REZ_URGENCY_PENALTY
-	end
-
-	return score
+	return clampHealthPercent(projected)
 end
 
-local function getPlayerSelectionScore(player, effectiveHealth)
-	if not player then return -1 end
-
-	local score = getPlayerDangerScore(player)
-	if effectiveHealth ~= nil then
-		score = score + (clampHealthPercent(player.health) - clampHealthPercent(effectiveHealth))
+local function playerUnderPressure(player)
+	if not player then
+		return false
 	end
-
-	local rank = getPlayerPriorityRank(player)
-	local crossover = tonumber(WarTriage.Settings.rankCrossover) or DEFAULT_RANK_CROSSOVER
-	return score - (rank - 1) * crossover
+	return historyUnderPressure(WarTriage.PlayerHealthHistory[player.name])
 end
 
--- Higher-priority roles (lower rank number) raise the HP floor that blocks rez selection.
--- Incoming damage lowers that floor; high-priority roles treat damage as more urgent.
+local function playerIsRecovering(player)
+	if not player then
+		return false
+	end
+	local history = WarTriage.PlayerHealthHistory[player.name]
+	return history and (history.healRate or 0) >= RECOVERY_HEAL_RATE and (history.damageRate or 0) <= 1
+end
+
+local function playerIsEmergency(player)
+	if not player or player.health <= 0 then
+		return false
+	end
+	local history = WarTriage.PlayerHealthHistory[player.name]
+	local damageRate = history and history.damageRate or 0
+	local projected = getProjectedHealth(player)
+	local recent = history and history.lastDamageTime and (currentTime - history.lastDamageTime) <= RECENT_DAMAGE_SECONDS
+	if projected <= EMERGENCY_PROJECTED_HP then
+		return true
+	end
+	if player.health <= EMERGENCY_HP and (damageRate > 0 or recent) then
+		return true
+	end
+	if damageRate >= BURST_RATE and player.health <= HIGH_URGENCY_HP then
+		return true
+	end
+	if player.health <= 40 and projected <= 28 then
+		return true
+	end
+	return false
+end
+
+local function getUrgencyBand(player)
+	if not player or player.health <= 0 then
+		return 0
+	end
+	if playerIsEmergency(player) then
+		return 4
+	end
+	local projected = getProjectedHealth(player)
+	if player.health <= HIGH_URGENCY_HP or projected <= HIGH_URGENCY_PROJECTED_HP or (playerUnderPressure(player) and player.health <= PRESSURE_HP) then
+		return 3
+	end
+	if player.health < MAINTENANCE_HP or playerUnderPressure(player) then
+		return 2
+	end
+	return 1
+end
+
+local function getUrgencyBandName(band)
+	if band >= 4 then
+		return "Emergency"
+	elseif band >= 3 then
+		return "High"
+	elseif band >= 2 then
+		return "Normal"
+	elseif band >= 1 then
+		return "Maintenance"
+	end
+	return "None"
+end
+
+local function getPlayerNeedScore(player, effectiveHealth)
+	if not player then
+		return -1
+	end
+	local history = WarTriage.PlayerHealthHistory[player.name]
+	local damageRate = history and history.damageRate or 0
+	local accel = history and history.accel or 0
+	local projected = getProjectedHealth(player)
+	local healthForNeed = clampHealthPercent(player.health)
+	if effectiveHealth ~= nil and not playerIsEmergency(player) then
+		healthForNeed = clampHealthPercent(effectiveHealth)
+	end
+	local need = (100 - healthForNeed) * 0.6
+	need = need + mathMin(40, damageRate * 3)
+	need = need + mathMin(18, mathMax(0, accel) * 1.5)
+	need = need + mathMin(12, (history and history.pressureSeconds or 0) * 0.4)
+	need = need + mathMax(0, player.health - projected) * 0.9
+	if playerIsRecovering(player) then
+		need = need - 8
+	end
+	if history and history.recentlyRezzedUntil and history.recentlyRezzedUntil > currentTime then
+		need = need - RECENT_REZ_NEED_PENALTY
+	end
+	return need
+end
+
+local function livingRoleTieBreak(archeType)
+	if archeType == TANK then
+		return 1
+	elseif archeType == HEALER then
+		return 2
+	elseif archeType == MELEE_DPS then
+		return 3
+	elseif archeType == RANGED_DPS then
+		return 4
+	end
+	return 5
+end
+
+local function isBetterLivingCandidate(candidate, current, candidateEffectiveHealth, currentEffectiveHealth)
+	if not candidate then
+		return false
+	end
+	if not current then
+		return true
+	end
+
+	local candidateBand = getUrgencyBand(candidate)
+	local currentBand = getUrgencyBand(current)
+	if candidateBand ~= currentBand then
+		return candidateBand > currentBand
+	end
+
+	local candidateNeed = getPlayerNeedScore(candidate, candidateEffectiveHealth)
+	local currentNeed = getPlayerNeedScore(current, currentEffectiveHealth)
+	if candidateNeed > currentNeed + 0.5 then
+		return true
+	end
+	if currentNeed > candidateNeed + 0.5 then
+		return false
+	end
+
+	local candidateProjected = getProjectedHealth(candidate)
+	local currentProjected = getProjectedHealth(current)
+	if candidateProjected < currentProjected then
+		return true
+	end
+	if currentProjected < candidateProjected then
+		return false
+	end
+	if candidate.health < current.health then
+		return true
+	end
+	if current.health < candidate.health then
+		return false
+	end
+
+	local candidateRole = livingRoleTieBreak(candidate.archeType)
+	local currentRole = livingRoleTieBreak(current.archeType)
+	if candidateRole ~= currentRole then
+		return candidateRole < currentRole
+	end
+	return (candidate.distance or 999999) < (current.distance or 999999)
+end
+
+local function isBetterDeadCandidate(candidate, current)
+	if not candidate then
+		return false
+	end
+	if not current then
+		return true
+	end
+	local candidateHealer = candidate.archeType == HEALER
+	local currentHealer = current.archeType == HEALER
+	if candidateHealer ~= currentHealer then
+		return candidateHealer
+	end
+	if (candidate.distance or 999999) ~= (current.distance or 999999) then
+		return (candidate.distance or 999999) < (current.distance or 999999)
+	end
+	return false
+end
+
+local function shouldKeepCurrentLiving(current, candidate, currentEffectiveHealth, candidateEffectiveHealth)
+	if not current then
+		return false
+	end
+	if not candidate or current.name == candidate.name then
+		return true
+	end
+	local currentBand = getUrgencyBand(current)
+	local candidateBand = getUrgencyBand(candidate)
+	if candidateBand > currentBand then
+		return false
+	end
+	if candidateBand < currentBand then
+		return true
+	end
+	local candidateNeed = getPlayerNeedScore(candidate, candidateEffectiveHealth)
+	local currentNeed = getPlayerNeedScore(current, currentEffectiveHealth)
+	return candidateNeed < currentNeed + SWITCH_MARGIN
+end
+
+-- Damage raises the HP floor that blocks resurrection so a group under fire stays conservative.
 local function getRezSafetyBlockHealth(player)
 	if not player or not WarTriage.Settings then
 		return DEFAULT_REZ_SAFETY_THRESHOLD
 	end
 
-	local rank = getPlayerPriorityRank(player)
-	local crossover = tonumber(WarTriage.Settings.rankCrossover) or DEFAULT_RANK_CROSSOVER
 	local baseThreshold = clampHealthPercent(WarTriage.Settings.rezSafetyThreshold or DEFAULT_REZ_SAFETY_THRESHOLD)
-	local rankBonus = (5 - rank) * (crossover / REZ_SAFETY_RANK_SCALE)
-
 	local history = WarTriage.PlayerHealthHistory[player.name]
 	local damageRate = history and history.damageRate or 0
-	local urgencyRankScale = 1 + (5 - rank) * REZ_SAFETY_URGENCY_RANK_FACTOR
-	local urgencyPenalty = mathMin(
-		REZ_SAFETY_MAX_URGENCY,
-		damageRate * REZ_SAFETY_DAMAGE_SCALE * urgencyRankScale
-	)
-
-	return clampHealthPercent(baseThreshold + rankBonus - urgencyPenalty)
+	local damageBump = mathMin(REZ_DAMAGE_SAFETY_CAP, damageRate * REZ_DAMAGE_SAFETY_SCALE)
+	return clampHealthPercent(baseThreshold + damageBump)
 end
 
-local function livingPlayerBlocksRez(player, effectiveHealth)
+local function livingPlayerBlocksRez(player)
 	if not player or player.health <= 0 then
 		return false
 	end
 
-	effectiveHealth = clampHealthPercent(effectiveHealth or player.health)
-	return effectiveHealth < getRezSafetyBlockHealth(player)
+	local band = getUrgencyBand(player)
+	if band >= 3 then
+		return true
+	end
+
+	local threshold = getRezSafetyBlockHealth(player)
+	local health = clampHealthPercent(player.health)
+	if health < threshold then
+		return true
+	end
+	if getProjectedHealth(player) < threshold then
+		return true
+	end
+	if playerUnderPressure(player) and health < clampHealthPercent(threshold + 5) then
+		return true
+	end
+	return false
 end
 
 local function isScannableLivingPlayer(player)
@@ -1278,8 +1493,58 @@ local function refreshFriendlyTargetState()
 	WarTriage.RefreshState.nextTargetRefreshTime = currentTime + TARGET_REFRESH_INTERVAL
 end
 
+local function isWarTriageChatLink(linkData)
+	if linkData == nil or type(wstring) ~= "table" or type(wstring.sub) ~= "function" then
+		return false
+	end
+	local data = linkData
+	if type(data) ~= "wstring" then
+		data = towstring(tostring(data))
+	end
+	return wstring.sub(data, 1, 3) == WARTRIAGE_CHAT_LINK_TAG
+end
+
+function WarTriage.OnHyperLinkLButtonUp(linkData, flags, x, y)
+	if isWarTriageChatLink(linkData) then
+		if WarTriage_Config and type(WarTriage_Config.Open) == "function" then
+			WarTriage_Config.Open()
+		end
+		return
+	end
+	if orgChatHyperLinkLButtonUp then
+		return orgChatHyperLinkLButtonUp(linkData, flags, x, y)
+	end
+end
+
+local function installChatLinkHook()
+	if chatLinkHookInstalled then
+		return
+	end
+	if type(EA_ChatWindow) ~= "table" or type(EA_ChatWindow.OnHyperLinkLButtonUp) ~= "function" then
+		return
+	end
+	orgChatHyperLinkLButtonUp = EA_ChatWindow.OnHyperLinkLButtonUp
+	EA_ChatWindow.OnHyperLinkLButtonUp = WarTriage.OnHyperLinkLButtonUp
+	chatLinkHookInstalled = true
+end
+
+local function uninstallChatLinkHook()
+	if not chatLinkHookInstalled then
+		return
+	end
+	if type(EA_ChatWindow) == "table"
+		and EA_ChatWindow.OnHyperLinkLButtonUp == WarTriage.OnHyperLinkLButtonUp
+		and orgChatHyperLinkLButtonUp ~= nil
+	then
+		EA_ChatWindow.OnHyperLinkLButtonUp = orgChatHyperLinkLButtonUp
+	end
+	orgChatHyperLinkLButtonUp = nil
+	chatLinkHookInstalled = false
+end
+
 function WarTriage.Initialize()
 	WarTriage.Settings = initializeSettings(WarTriage.Settings)
+	installChatLinkHook()
 	installMacroTooltipHook()
 	installActionButtonHooks()
 
@@ -1369,6 +1634,7 @@ function WarTriage.PrintSlashHelp()
 end
 
 function WarTriage.OnShutdown()
+	uninstallChatLinkHook()
 	WarTriage.UnregisterHotbarEventHandler()
 	WarTriage.RegisterEventHandlers(false)
 end
@@ -1426,12 +1692,6 @@ WarTriage.DefaultSettings = {
 		glowEffects = true,
 		hurtThreshold = 100,
 		rezSafetyThreshold = DEFAULT_REZ_SAFETY_THRESHOLD,
-		rankCrossover = DEFAULT_RANK_CROSSOVER,
-		prioSelf = 1,
-		prioHealer = 2,
-		prioRangedDps = 3,
-		prioMeleeDps = 4,
-		prioTank = 5,
 		isHealer = false,
 		macroCreated = false,
 		losCheck = true,
@@ -1579,6 +1839,12 @@ end
 
 function WarTriage.OnUpdate(elapsed)
 	if not isAddonActive() then
+		if WarTriage.NoteInactiveTriage then
+			WarTriage.NoteInactiveTriage()
+		end
+		if WarTriage.RefreshTriageDisplay then
+			WarTriage.RefreshTriageDisplay()
+		end
 		return
 	end
 
@@ -1621,6 +1887,7 @@ function WarTriage.OnUpdate(elapsed)
 
 		detectManualTargetOverride()
 		if isManualOverrideActive() then
+			WarTriage.NoteManualLockTriage()
 			traceMacroAction(
 				"pause-manual-lock",
 				{
@@ -1630,10 +1897,12 @@ function WarTriage.OnUpdate(elapsed)
 				},
 				"manual-lock"
 			)
+			WarTriage.RefreshTriageDisplay()
 			return
 		end
 
 		WarTriage.TargetPlayer(WarTriage.GetHurtPlayer())
+		WarTriage.RefreshTriageDisplay()
 	end
 end
 
@@ -1765,13 +2034,7 @@ function WarTriage.PrintSettings()
 
 	WarTriage.Print("--- Hurt threshold: " .. tostring(WarTriage.Settings.hurtThreshold) .. "%")
 	WarTriage.Print("--- Rez safety threshold: " .. tostring(WarTriage.Settings.rezSafetyThreshold) .. "%")
-	WarTriage.Print("--- Rank crossover: " .. tostring(WarTriage.Settings.rankCrossover))
-	WarTriage.Print("--- Priority ranks (1 = heal first when similarly hurt):")
-	WarTriage.Print("------ Self: " .. tostring(WarTriage.Settings.prioSelf))
-	WarTriage.Print("------ Healer: " .. tostring(WarTriage.Settings.prioHealer))
-	WarTriage.Print("------ Ranged DPS: " .. tostring(WarTriage.Settings.prioRangedDps))
-	WarTriage.Print("------ Melee DPS: " .. tostring(WarTriage.Settings.prioMeleeDps))
-	WarTriage.Print("------ Tank: " .. tostring(WarTriage.Settings.prioTank))
+	WarTriage.Print("--- Selection: smart triage from health, damage, and recovery")
 
 end
 
@@ -1823,6 +2086,7 @@ end
 
 -- Event handlers
 function WarTriage.LOADING_END()
+	installChatLinkHook()
 	installMacroTooltipHook()
 	installActionButtonHooks()
 	WarTriage.Player.name = refreshLocalPlayerName()
@@ -2320,20 +2584,16 @@ function WarTriage.SetPlayersLOS(players)
 	return players
 end
 
-local function isBetterSelectionCandidate(candidate, current, candidateEffectiveHealth, currentEffectiveHealth)
-	if not candidate then return false end
-	if not current then return true end
-
-	local candidateScore = getPlayerSelectionScore(candidate, candidateEffectiveHealth)
-	local currentScore = getPlayerSelectionScore(current, currentEffectiveHealth)
-	if candidateScore > currentScore then
-		return true
-	elseif candidateScore == currentScore and candidate.health < current.health then
-		return true
-	elseif candidateScore == currentScore and candidate.health == current.health and candidate.distance < current.distance then
-		return true
+local function findPlayerByName(players, name)
+	if not name or name == L"" then
+		return nil
 	end
-	return false
+	for i = 1, #players do
+		if players[i].name == name then
+			return players[i]
+		end
+	end
+	return nil
 end
 
 local function isValidLivingTarget(player, effectiveHealth)
@@ -2362,7 +2622,114 @@ local function isValidDeadTarget(player, terrorActive, resOnCooldown)
 	return true
 end
 
--- Main function to select which player will be targeted when clicking the macro
+local function archetypeLabel(archeType)
+	if archeType == HEALER then
+		return "Healer"
+	elseif archeType == RANGED_DPS then
+		return "Ranged DPS"
+	elseif archeType == MELEE_DPS then
+		return "Melee DPS"
+	elseif archeType == TANK then
+		return "Tank"
+	end
+	return ""
+end
+
+local function setTriageState(player, condition, reason, rezStatus)
+	local state = WarTriage.TriageState
+	if not player or not player.name or player.name == L"" then
+		state.name = L""
+		state.health = 100
+		state.projected = 100
+		state.archeType = L""
+		state.need = 0
+	else
+		state.name = player.name
+		state.health = clampHealthPercent(player.health)
+		state.projected = getProjectedHealth(player)
+		state.archeType = player.archeType or L""
+		state.need = getPlayerNeedScore(player)
+	end
+	state.condition = condition or ""
+	state.reason = reason or ""
+	state.rezStatus = rezStatus or ""
+end
+
+local function getLivingHealReason(player, held)
+	local band = getUrgencyBand(player)
+	if held then
+		return "Holding current heal target"
+	end
+	if band >= 4 then
+		return "Critical or rapidly falling health"
+	end
+	if band >= 3 then
+		return "Sustained incoming damage"
+	end
+	if playerIsRecovering(player) then
+		return "Injured but recovering"
+	end
+	if band >= 2 then
+		return "Injured and needs healing"
+	end
+	return "Minor injury"
+end
+
+function WarTriage.RefreshTriageDisplay()
+	if WarTriage_Config
+		and type(WarTriage_Config.RefreshTriageDisplay) == "function"
+		and type(DoesWindowExist) == "function"
+		and DoesWindowExist("WarTriageConfig")
+		and type(WindowGetShowing) == "function"
+		and WindowGetShowing("WarTriageConfig")
+	then
+		WarTriage_Config.RefreshTriageDisplay()
+	end
+end
+
+function WarTriage.GetTriageStatus()
+	local state = WarTriage.TriageState or {}
+	local name = state.name
+	if name == nil or name == L"" then
+		name = "None"
+	else
+		name = tostring(name)
+	end
+	local health = clampHealthPercent(state.health)
+	local projected = clampHealthPercent(state.projected)
+	return {
+		name = name,
+		archeType = archetypeLabel(state.archeType),
+		health = tostring(health) .. "%",
+		projected = tostring(projected) .. "%",
+		condition = state.condition ~= "" and state.condition or "Idle",
+		reason = state.reason ~= "" and state.reason or "Waiting for a recommendation",
+		rezStatus = state.rezStatus ~= "" and state.rezStatus or "None",
+	}
+end
+
+function WarTriage.NoteInactiveTriage()
+	if WarTriage.Settings and not WarTriage.Settings.enabled then
+		setTriageState(nil, "Disabled", "WarTriage is disabled", "None")
+	elseif WarTriage.Settings then
+		setTriageState(nil, "Dormant", "Current career is not a healer", "None")
+	end
+end
+
+function WarTriage.NoteManualLockTriage()
+	local lock = WarTriage.ManualOverrideTarget
+	local player = findPlayerByName(WarTriage.Players or {}, lock and lock.name)
+	if not player then
+		player = {
+			name = lock and lock.name or L"",
+			health = lock and lock.health or 100,
+			archeType = L"",
+		}
+	end
+	setTriageState(player, "Manual lock", "Holding manually selected target", "Deferred while manual lock is active")
+end
+
+-- Select the ally the macro should target from current healing need.
 function WarTriage.GetHurtPlayer()
 	local players = WarTriage.Players
 	local emptyPlayer = {
@@ -2375,7 +2742,6 @@ function WarTriage.GetHurtPlayer()
 	local bestLiving = nil
 	local bestLivingHealth = nil
 	local bestDead = nil
-	local bestDeadHealth = nil
 	local rezSafetyBlocked = false
 	local ignoreList = nil
 	local friendsList = nil
@@ -2401,37 +2767,84 @@ function WarTriage.GetHurtPlayer()
 			if player.name ~= WarTriage.Player.name and isNameOnSocialList(player.name, ignoreList) then
 				-- Explicitly skipped by user preference to avoid auto-selecting ignored players.
 			elseif isValidDeadTarget(player, terrorActive, resOnCooldown) then
-				if isBetterSelectionCandidate(player, bestDead, 0, bestDeadHealth) then
+				if isBetterDeadCandidate(player, bestDead) then
 					bestDead = player
-					bestDeadHealth = 0
 				end
 			elseif isValidLivingTarget(player, effectiveHealth) then
-				if isBetterSelectionCandidate(player, bestLiving, effectiveHealth, bestLivingHealth) then
+				if isBetterLivingCandidate(player, bestLiving, effectiveHealth, bestLivingHealth) then
 					bestLiving = player
 					bestLivingHealth = effectiveHealth
 				end
 			end
 
-			-- Rez-safety must use real HP; friend bias is selection-ranking only.
-			if isScannableLivingPlayer(player) and livingPlayerBlocksRez(player, player.health) then
+			-- Rez safety uses real HP. Friend bias only affects living-target ranking.
+			if isScannableLivingPlayer(player) and livingPlayerBlocksRez(player) then
 				rezSafetyBlocked = true
 			end
 		end
 	end -- end for i = 1, #players do
 
+	local heldLiving = false
 	if bestLiving then
+		local current = findPlayerByName(players, WarTriage.LastSuggestedTarget)
+		if current then
+			local currentEffective = getSelectionHealthWithFriendBias(current, friendsList)
+			if isValidLivingTarget(current, currentEffective)
+				and shouldKeepCurrentLiving(current, bestLiving, currentEffective, bestLivingHealth)
+			then
+				heldLiving = current.name ~= bestLiving.name
+				bestLiving = current
+				bestLivingHealth = currentEffective
+			end
+		end
+	end
+
+	local rezStatus = "None"
+	if bestDead then
+		if rezSafetyBlocked then
+			rezStatus = "Blocked while living allies are unsafe"
+		else
+			rezStatus = "Available"
+		end
+	elseif terrorActive then
+		rezStatus = "Blocked by Terror"
+	elseif resOnCooldown then
+		rezStatus = "Resurrection on cooldown"
+	elseif WarTriage.Settings.ignoreDead then
+		rezStatus = "Dead players ignored"
+	end
+
+	if bestLiving then
+		local livingBand = getUrgencyBand(bestLiving)
+		if livingBand <= 1 and bestDead and not rezSafetyBlocked then
+			local currentDead = findPlayerByName(players, WarTriage.LastSuggestedTarget)
+			if currentDead and isValidDeadTarget(currentDead, terrorActive, resOnCooldown) then
+				bestDead = currentDead
+			end
+			setTriageState(bestDead, "Resurrection", "Living allies stable enough to resurrect", rezStatus)
+			traceSelectionDecision("dead", bestDead)
+			return bestDead
+		end
+		setTriageState(bestLiving, getUrgencyBandName(livingBand), getLivingHealReason(bestLiving, heldLiving), rezStatus)
 		traceSelectionDecision(getSelectionRouteName(bestLiving), bestLiving)
 		return bestLiving
 	end
 	if bestDead and not rezSafetyBlocked then
+		local currentDead = findPlayerByName(players, WarTriage.LastSuggestedTarget)
+		if currentDead and isValidDeadTarget(currentDead, terrorActive, resOnCooldown) then
+			bestDead = currentDead
+		end
+		setTriageState(bestDead, "Resurrection", "Living allies stable enough to resurrect", rezStatus)
 		traceSelectionDecision("dead", bestDead)
 		return bestDead
 	end
 	if bestDead and rezSafetyBlocked then
+		setTriageState(emptyPlayer, "Resurrection blocked", "Living allies still need healing", rezStatus)
 		traceSelectionDecision("rez-blocked", emptyPlayer)
 		return emptyPlayer
 	end
 
+	setTriageState(emptyPlayer, "None", "No eligible target", rezStatus)
 	traceSelectionDecision("none", emptyPlayer)
 
 	return emptyPlayer

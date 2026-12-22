@@ -1,40 +1,71 @@
-LibConfig = LibStub("LibConfig")
+----------------------------------------------------------------
+-- WarTriage_Config
+-- Native settings window, CustomUI / stock EA chrome.
+----------------------------------------------------------------
 
 WarTriage_Config = {}
 
-local GUI
-local CONFIG_WINDOW_WIDTH = 860
-local CONFIG_WINDOW_HEIGHT = 620
-local CONFIG_WINDOW_TITLE = "<icon20087> WarTriage v"
+local c_WIN = "WarTriageConfig"
+local c_INFO = "WarTriageConfigInfo"
+local c_SETTINGS = "WarTriageConfigSettings"
+local c_TRIAGE = "WarTriageConfigTriage"
 
-local MIN_RANK_CROSSOVER = 5
-local MAX_RANK_CROSSOVER = 30
-local DEFAULT_RANK_CROSSOVER = 15
 local DEFAULT_REZ_SAFETY_THRESHOLD = 90
 
--- LibConfig.MinMax errors on nil from tonumber(""); keep last/default instead.
-local function clampConfigNumber(minVal, maxVal, fallback)
-	return function(value)
-		local number = tonumber(value)
-		if number == nil then
-			return fallback
-		end
-		if number < minVal then
-			return minVal
-		end
-		if number > maxVal then
-			return maxVal
-		end
-		return number
-	end
+local currentTab = "Settings"
+
+local function EnsureSettings()
+	WarTriage.Settings = WarTriage.Settings or {}
+	return WarTriage.Settings
 end
 
 local function trimInput(input)
-	if input == nil then return "" end
+	if input == nil then
+		return ""
+	end
 	local normalized = tostring(input)
 	normalized = string.gsub(normalized, "^%s+", "")
 	normalized = string.gsub(normalized, "%s+$", "")
 	return normalized
+end
+
+local function ReadNumber(windowName, fallback)
+	if not DoesWindowExist(windowName) then
+		return fallback
+	end
+	local text = TextEditBoxGetText(windowName)
+	local n = tonumber(text)
+	if n == nil and type(text) == "wstring" then
+		if type(WStringToString) == "function" then
+			n = tonumber(WStringToString(text))
+		else
+			n = tonumber(tostring(text))
+		end
+	end
+	if n == nil then
+		return fallback
+	end
+	return n
+end
+
+local function FillNumber(windowName, value)
+	if DoesWindowExist(windowName) then
+		TextEditBoxSetText(windowName, towstring(tostring(value)))
+	end
+end
+
+local function clampNumber(value, minVal, maxVal, fallback)
+	value = tonumber(value)
+	if value == nil then
+		return fallback
+	end
+	if value < minVal then
+		return minVal
+	end
+	if value > maxVal then
+		return maxVal
+	end
+	return value
 end
 
 local function getInfoTabText()
@@ -50,19 +81,10 @@ local function getInfoTabText()
 		"Only players within healing range are considered, and a limited line-of-sight check is performed.",
 		"Direct auto-targeting does not apply to non-party warband or scenario players; those still use the macro path.",
 		"",
-		"The Settings tab enables or disables features. The Priorities tab sets role ranks (1 = heal first when similarly hurt), hurt threshold, rez safety threshold, and rank crossover."
+		"The Settings tab enables or disables features. The Triage tab sets the hurt threshold and rez safety threshold, and shows the current smart recommendation.",
+		"WarTriage picks the ally with the greatest healing need from health, recent damage, projected health, and recovery. Role is only a last-resort tiebreak.",
+		"Manual Target Lock still holds a player you selected, including during emergencies.",
 	}, "\n")
-end
-
-local function resizeConfigWindow(gui, width, height)
-	gui.width = width
-	gui.height = height
-	gui.window:Resize(width, height)
-	gui.window.titleText:Resize(width)
-
-	if gui.window.tabDownButton then
-		gui.window.tabDownButton:AnchorTo(gui.window, "bottomleft", "bottomleft", 20, -70)
-	end
 end
 
 local function copySettingsTable(source, destination)
@@ -86,6 +108,115 @@ local function copySettingsTable(source, destination)
 	end
 end
 
+function WarTriage_Config.RefreshTriageDisplay()
+	if not DoesWindowExist(c_TRIAGE) then
+		return
+	end
+	local status = nil
+	if WarTriage and type(WarTriage.GetTriageStatus) == "function" then
+		status = WarTriage.GetTriageStatus()
+	end
+	status = status or {}
+	local recommended = status.name or "None"
+	if status.archeType and status.archeType ~= "" and recommended ~= "None" then
+		recommended = recommended .. " (" .. status.archeType .. ")"
+	end
+	LabelSetText(c_TRIAGE .. "RecommendedValue", towstring(recommended))
+	LabelSetText(c_TRIAGE .. "HealthValue", towstring(status.health or "-"))
+	LabelSetText(c_TRIAGE .. "ProjectedValue", towstring(status.projected or "-"))
+	LabelSetText(c_TRIAGE .. "ConditionValue", towstring(status.condition or "Idle"))
+	LabelSetText(c_TRIAGE .. "ReasonValue", towstring(status.reason or "Waiting for a recommendation"))
+	LabelSetText(c_TRIAGE .. "RezValue", towstring(status.rezStatus or "None"))
+end
+
+local function ShowTab(tabName)
+	currentTab = tabName
+	if DoesWindowExist(c_INFO) then
+		WindowSetShowing(c_INFO, tabName == "Info")
+	end
+	if DoesWindowExist(c_SETTINGS) then
+		WindowSetShowing(c_SETTINGS, tabName == "Settings")
+	end
+	if DoesWindowExist(c_TRIAGE) then
+		WindowSetShowing(c_TRIAGE, tabName == "Triage")
+	end
+	if DoesWindowExist(c_WIN .. "TabButtonsInfo") then
+		ButtonSetPressedFlag(c_WIN .. "TabButtonsInfo", tabName == "Info")
+		ButtonSetPressedFlag(c_WIN .. "TabButtonsSettings", tabName == "Settings")
+		ButtonSetPressedFlag(c_WIN .. "TabButtonsTriage", tabName == "Triage")
+	end
+end
+
+function WarTriage_Config.UpdateFromSettings()
+	local s = EnsureSettings()
+	if WarTriage.NormalizeSettings then
+		WarTriage.NormalizeSettings()
+		s = WarTriage.Settings
+	end
+	ButtonSetPressedFlag(c_SETTINGS .. "EnabledButton", s.enabled == true)
+	ButtonSetPressedFlag(c_SETTINGS .. "LosCheckButton", s.losCheck == true)
+	ButtonSetPressedFlag(c_SETTINGS .. "RangeCheckButton", s.rangeCheck == true)
+	ButtonSetPressedFlag(c_SETTINGS .. "OwnPartyOnlyButton", s.ownPartyOnly == true)
+	ButtonSetPressedFlag(c_SETTINGS .. "IgnoreDeadButton", s.ignoreDead == true)
+	ButtonSetPressedFlag(c_SETTINGS .. "IgnoreIgnoredPlayersButton", s.ignoreIgnoredPlayers == true)
+	ButtonSetPressedFlag(c_SETTINGS .. "FavorFriendsButton", s.favorFriends == true)
+	ButtonSetPressedFlag(c_SETTINGS .. "GlowEffectsButton", s.glowEffects == true)
+	ButtonSetPressedFlag(c_SETTINGS .. "AutoTargetOwnPartyButton", s.autoTargetOwnParty == true)
+	ButtonSetPressedFlag(c_SETTINGS .. "ManualLockButton", s.manualOverride == true)
+	FillNumber(c_SETTINGS .. "ManualLockDurationEdit", s.manualOverrideDuration)
+
+	FillNumber(c_TRIAGE .. "HurtThresholdEdit", s.hurtThreshold)
+	FillNumber(c_TRIAGE .. "RezSafetyEdit", s.rezSafetyThreshold)
+	WarTriage_Config.RefreshTriageDisplay()
+end
+
+function WarTriage_Config.ApplyCurrent()
+	local s = EnsureSettings()
+	s.enabled = ButtonGetPressedFlag(c_SETTINGS .. "EnabledButton") == true
+	s.losCheck = ButtonGetPressedFlag(c_SETTINGS .. "LosCheckButton") == true
+	s.rangeCheck = ButtonGetPressedFlag(c_SETTINGS .. "RangeCheckButton") == true
+	s.ownPartyOnly = ButtonGetPressedFlag(c_SETTINGS .. "OwnPartyOnlyButton") == true
+	s.ignoreDead = ButtonGetPressedFlag(c_SETTINGS .. "IgnoreDeadButton") == true
+	s.ignoreIgnoredPlayers = ButtonGetPressedFlag(c_SETTINGS .. "IgnoreIgnoredPlayersButton") == true
+	s.favorFriends = ButtonGetPressedFlag(c_SETTINGS .. "FavorFriendsButton") == true
+	s.glowEffects = ButtonGetPressedFlag(c_SETTINGS .. "GlowEffectsButton") == true
+	s.autoTargetOwnParty = ButtonGetPressedFlag(c_SETTINGS .. "AutoTargetOwnPartyButton") == true
+	s.manualOverride = ButtonGetPressedFlag(c_SETTINGS .. "ManualLockButton") == true
+	s.manualOverrideDuration = clampNumber(
+		ReadNumber(c_SETTINGS .. "ManualLockDurationEdit", s.manualOverrideDuration),
+		0,
+		600,
+		tonumber(s.manualOverrideDuration) or 4
+	)
+	s.hurtThreshold = clampNumber(
+		ReadNumber(c_TRIAGE .. "HurtThresholdEdit", s.hurtThreshold),
+		1,
+		100,
+		tonumber(s.hurtThreshold) or 100
+	)
+	s.rezSafetyThreshold = clampNumber(
+		ReadNumber(c_TRIAGE .. "RezSafetyEdit", s.rezSafetyThreshold),
+		0,
+		100,
+		tonumber(s.rezSafetyThreshold) or DEFAULT_REZ_SAFETY_THRESHOLD
+	)
+
+	if WarTriage.NormalizeSettings then
+		WarTriage.NormalizeSettings()
+	end
+	WarTriage.CheckCareer()
+	WarTriage.RegisterEventHandlers(WarTriage.Settings.enabled)
+	if WarTriage.RefreshState then
+		WarTriage.RefreshState.playersDirty = true
+		WarTriage.RefreshState.transientDirty = true
+		WarTriage.RefreshState.targetDirty = true
+		WarTriage.RefreshState.nextPlayersSnapshotTime = 0
+		WarTriage.RefreshState.nextTransientRefreshTime = 0
+		WarTriage.RefreshState.nextTargetRefreshTime = 0
+	end
+	WarTriage.RefreshMacroButtonAppearance()
+end
+
 function WarTriage_Config.ResetToDefaults()
 	if not WarTriage.Settings then
 		WarTriage.Settings = {}
@@ -105,43 +236,173 @@ function WarTriage_Config.ResetToDefaults()
 		WarTriage.RefreshState.nextTargetRefreshTime = 0
 	end
 
-	if GUI then
-		GUI:Reset()
-	end
-
+	WarTriage_Config.UpdateFromSettings()
 	WarTriage.Print("Settings reset to defaults.")
 end
 
-local function priorityRankFromCombo(value)
-	if type(value) == "wstring" then
-		value = tonumber(WStringToString(value))
-	else
-		value = tonumber(value)
-	end
-	return math.min(math.max(value or 1, 1), 5)
+function WarTriage_Config.Initialize()
+	local version = (WarTriage.Settings and WarTriage.Settings.version) or "3.11"
+	LabelSetText(c_WIN .. "TitleBarText", L"WarTriage v" .. towstring(string.format("%.2f", tonumber(version) or 3.11)))
+
+	ButtonSetText(c_WIN .. "TabButtonsInfo", L"Info")
+	ButtonSetText(c_WIN .. "TabButtonsSettings", L"Settings")
+	ButtonSetText(c_WIN .. "TabButtonsTriage", L"Triage")
+
+	LabelSetText(c_INFO .. "Title", L"Info")
+	LabelSetText(c_INFO .. "Body", towstring(getInfoTabText()))
+
+	LabelSetText(c_SETTINGS .. "Title", L"Settings")
+	LabelSetText(c_SETTINGS .. "EnabledLabel", L"Enabled")
+	LabelSetText(c_SETTINGS .. "LosCheckLabel", L"Check Line-of-Sight")
+	LabelSetText(c_SETTINGS .. "RangeCheckLabel", L"Check Range")
+	LabelSetText(c_SETTINGS .. "OwnPartyOnlyLabel", L"Own Party Only")
+	LabelSetText(c_SETTINGS .. "IgnoreDeadLabel", L"Ignore Dead")
+	LabelSetText(c_SETTINGS .. "IgnoreIgnoredPlayersLabel", L"Skip Ignored Players")
+	LabelSetText(c_SETTINGS .. "FavorFriendsLabel", L"Favor Friends (25% HP Bias)")
+	LabelSetText(c_SETTINGS .. "GlowEffectsLabel", L"Glow Effects")
+	LabelSetText(c_SETTINGS .. "AutoTargetOwnPartyLabel", L"Auto-Target Self / Own Party")
+	LabelSetText(c_SETTINGS .. "ManualLockLabel", L"Manual Target Lock")
+	LabelSetText(c_SETTINGS .. "ManualLockDurationLabel", L"Manual lock duration (seconds)")
+	ButtonSetCheckButtonFlag(c_SETTINGS .. "EnabledButton", true)
+	ButtonSetCheckButtonFlag(c_SETTINGS .. "LosCheckButton", true)
+	ButtonSetCheckButtonFlag(c_SETTINGS .. "RangeCheckButton", true)
+	ButtonSetCheckButtonFlag(c_SETTINGS .. "OwnPartyOnlyButton", true)
+	ButtonSetCheckButtonFlag(c_SETTINGS .. "IgnoreDeadButton", true)
+	ButtonSetCheckButtonFlag(c_SETTINGS .. "IgnoreIgnoredPlayersButton", true)
+	ButtonSetCheckButtonFlag(c_SETTINGS .. "FavorFriendsButton", true)
+	ButtonSetCheckButtonFlag(c_SETTINGS .. "GlowEffectsButton", true)
+	ButtonSetCheckButtonFlag(c_SETTINGS .. "AutoTargetOwnPartyButton", true)
+	ButtonSetCheckButtonFlag(c_SETTINGS .. "ManualLockButton", true)
+
+	LabelSetText(c_TRIAGE .. "Title", L"Triage")
+	LabelSetText(c_TRIAGE .. "Info", L"Smart triage chooses the ally with the greatest healing need. Current Triage is read-only.")
+	LabelSetText(c_TRIAGE .. "HurtThresholdLabel", L"Only target players below this health %")
+	LabelSetText(c_TRIAGE .. "RezSafetyLabel", L"Rez safety threshold (%)")
+	LabelSetText(c_TRIAGE .. "CurrentTitle", L"Current Triage")
+	LabelSetText(c_TRIAGE .. "RecommendedLabel", L"Recommended")
+	LabelSetText(c_TRIAGE .. "HealthLabel", L"Health")
+	LabelSetText(c_TRIAGE .. "ProjectedLabel", L"Projected")
+	LabelSetText(c_TRIAGE .. "ConditionLabel", L"Condition")
+	LabelSetText(c_TRIAGE .. "ReasonLabel", L"Reason")
+	LabelSetText(c_TRIAGE .. "RezLabel", L"Resurrection")
+	WarTriage_Config.RefreshTriageDisplay()
+
+	ButtonSetText(c_WIN .. "ResetButton", L"Reset Defaults")
+	ButtonSetText(c_WIN .. "OkayButton", L"Okay")
+	ButtonSetText(c_WIN .. "ApplyButton", L"Apply")
+	ButtonSetText(c_WIN .. "CancelButton", L"Cancel")
+
+	ShowTab(currentTab)
+	WarTriage_Config.UpdateFromSettings()
 end
 
-local function addPriorityRankCombo(labelText, settingsKey)
-	local element = GUI("combobox", labelText, settingsKey, priorityRankFromCombo)
-	element.label:Font("font_default_text_small")
-	element.label:Align("left")
-	element.combo:AnchorTo(element.label, "right", "right")
-	for rank = 1, 5 do
-		element.combo:Add(rank)
+function WarTriage_Config.OnShown()
+	if type(WindowUtils) == "table" and type(WindowUtils.OnShown) == "function" then
+		WindowUtils.OnShown()
 	end
-	return element
+	ShowTab(currentTab)
+	WarTriage_Config.UpdateFromSettings()
 end
 
-local function createInfoTab()
-	GUI:AddTab("Info")
+local function EnsureConfigWindow()
+	if type(DoesWindowExist) ~= "function" or not DoesWindowExist(c_WIN) then
+		if type(CreateWindow) == "function" then
+			CreateWindow(c_WIN, false)
+		end
+	end
+	if type(DoesWindowExist) ~= "function" or not DoesWindowExist(c_WIN) then
+		if WarTriage.Print then
+			WarTriage.Print(L"Config window is not available.")
+		end
+		return false
+	end
+	return true
+end
 
-	local infoLayer = GUI.layers[#GUI.layers]
-	local infoBox = infoLayer("multitextbox")
-	infoBox:AnchorTo(infoLayer, "topleft", "topleft", 10, 10)
-	infoBox:Resize(infoLayer.width - 20, infoLayer.height - 20)
-	infoBox:SetText(getInfoTabText())
-	TextEditBoxSetTextColor(infoBox.name, 230, 230, 230)
-	infoBox:IgnoreInput()
+function WarTriage_Config.Open()
+	if not EnsureConfigWindow() then
+		return
+	end
+	WindowSetShowing(c_WIN, true)
+	ShowTab(currentTab)
+	WarTriage_Config.UpdateFromSettings()
+end
+
+function WarTriage_Config.Show()
+	if not EnsureConfigWindow() then
+		return
+	end
+	if type(WindowUtils) == "table" and type(WindowUtils.ToggleShowing) == "function" then
+		WindowUtils.ToggleShowing(c_WIN)
+		return
+	end
+	WindowSetShowing(c_WIN, not WindowGetShowing(c_WIN))
+end
+
+function WarTriage_Config.OnOkay()
+	WarTriage_Config.ApplyCurrent()
+	WindowSetShowing(c_WIN, false)
+end
+
+function WarTriage_Config.OnApply()
+	WarTriage_Config.ApplyCurrent()
+	WarTriage_Config.UpdateFromSettings()
+end
+
+function WarTriage_Config.OnCancel()
+	WindowSetShowing(c_WIN, false)
+end
+
+function WarTriage_Config.OnTabInfo()
+	ShowTab("Info")
+end
+
+function WarTriage_Config.OnTabSettings()
+	ShowTab("Settings")
+end
+
+function WarTriage_Config.OnTabTriage()
+	ShowTab("Triage")
+end
+
+function WarTriage_Config.OnToggleEnabled()
+	EA_LabelCheckButton.Toggle()
+end
+
+function WarTriage_Config.OnToggleLosCheck()
+	EA_LabelCheckButton.Toggle()
+end
+
+function WarTriage_Config.OnToggleRangeCheck()
+	EA_LabelCheckButton.Toggle()
+end
+
+function WarTriage_Config.OnToggleOwnPartyOnly()
+	EA_LabelCheckButton.Toggle()
+end
+
+function WarTriage_Config.OnToggleIgnoreDead()
+	EA_LabelCheckButton.Toggle()
+end
+
+function WarTriage_Config.OnToggleIgnoreIgnoredPlayers()
+	EA_LabelCheckButton.Toggle()
+end
+
+function WarTriage_Config.OnToggleFavorFriends()
+	EA_LabelCheckButton.Toggle()
+end
+
+function WarTriage_Config.OnToggleGlowEffects()
+	EA_LabelCheckButton.Toggle()
+end
+
+function WarTriage_Config.OnToggleAutoTargetOwnParty()
+	EA_LabelCheckButton.Toggle()
+end
+
+function WarTriage_Config.OnToggleManualLock()
+	EA_LabelCheckButton.Toggle()
 end
 
 function WarTriage_Config.Slash(input)
@@ -182,103 +443,5 @@ function WarTriage_Config.Slash(input)
 		return
 	end
 
-	if (not GUI) then
-		-- parameters: title text, settings table, callback-function
-		-- note that you need to have a settings table!
-		GUI = LibConfig(CONFIG_WINDOW_TITLE .. string.format("%.2f", tonumber(WarTriage.Settings.version) or 0), WarTriage.Settings, true, WarTriage_Config.SettingsChanged)
-		resizeConfigWindow(GUI, CONFIG_WINDOW_WIDTH, CONFIG_WINDOW_HEIGHT)
-
-		GUI.window.resetDefaultsButton = GUI.window("button")
-		GUI.window.resetDefaultsButton:Resize(140)
-		GUI.window.resetDefaultsButton:AnchorTo(GUI.window, "bottomleft", "bottomleft", 20, -12)
-		GUI.window.resetDefaultsButton:SetText("Reset Defaults")
-		GUI.window.resetDefaultsButton.OnLButtonUp = WarTriage_Config.ResetToDefaults
-
-		createInfoTab()
-
-		GUI:AddTab("Settings")
-		local textbox
-		GUI("checkbox", "Enabled", "enabled")
-		GUI("checkbox", "Check Line-of-Sight", "losCheck")
-		GUI("checkbox", "Check Range", "rangeCheck")
-		GUI("checkbox", "Own Party Only", "ownPartyOnly")
-		GUI("checkbox", "Ignore Dead", "ignoreDead")
-		GUI("checkbox", "Skip Ignored Players", "ignoreIgnoredPlayers")
-		GUI("checkbox", "Favor Friends (25% HP Bias)", "favorFriends")
-		GUI("checkbox", "Glow Effects", "glowEffects")
-		GUI("checkbox", "Auto-Target Self / Own Party", "autoTargetOwnParty")
-		GUI("checkbox", "Manual Target Lock", "manualOverride")
-
-		local settings = WarTriage.Settings
-		textbox = GUI(
-			"textbox",
-			"Manual lock duration (seconds):",
-			"manualOverrideDuration",
-			clampConfigNumber(0, 600, tonumber(settings.manualOverrideDuration) or 4)
-		)
-		textbox.label:Font("font_default_text_small")
-		textbox.label:Align("left")
-		textbox.edit:AnchorTo(textbox.label, "right", "right")
-		textbox.edit:Resize(50)
-
-		GUI:AddTab("Priorities")
-		textbox = GUI(
-			"textbox",
-			"Only target players below this health %:",
-			"hurtThreshold",
-			clampConfigNumber(1, 100, tonumber(settings.hurtThreshold) or 100)
-		)
-		textbox.label:Font("font_default_text_small")
-		textbox.label:Align("left")
-		textbox.edit:AnchorTo(textbox.label, "right", "right")
-		textbox.edit:Resize(50)
-
-		textbox = GUI(
-			"textbox",
-			"Rez safety threshold (%):",
-			"rezSafetyThreshold",
-			clampConfigNumber(0, 100, tonumber(settings.rezSafetyThreshold) or DEFAULT_REZ_SAFETY_THRESHOLD)
-		)
-		textbox.label:Font("font_default_text_small")
-		textbox.label:Align("left")
-		textbox.edit:AnchorTo(textbox.label, "right", "right")
-		textbox.edit:Resize(50)
-
-		textbox = GUI(
-			"textbox",
-			"Rank crossover (urgency points per rank step):",
-			"rankCrossover",
-			clampConfigNumber(MIN_RANK_CROSSOVER, MAX_RANK_CROSSOVER, tonumber(settings.rankCrossover) or DEFAULT_RANK_CROSSOVER)
-		)
-		textbox.label:Font("font_default_text_small")
-		textbox.label:Align("left")
-		textbox.edit:AnchorTo(textbox.label, "right", "right")
-		textbox.edit:Resize(50)
-
-		addPriorityRankCombo("Self priority rank (lower = higher):", "prioSelf")
-		addPriorityRankCombo("Healer priority rank:", "prioHealer")
-		addPriorityRankCombo("Ranged DPS priority rank:", "prioRangedDps")
-		addPriorityRankCombo("Melee DPS priority rank:", "prioMeleeDps")
-		addPriorityRankCombo("Tank priority rank:", "prioTank")
-	end
-	GUI:Show()
-end
-
-function WarTriage_Config.SettingsChanged()
-	GUI:Hide()
-	if WarTriage.NormalizeSettings then
-		WarTriage.NormalizeSettings()
-	end
-	WarTriage.CheckCareer()
-	WarTriage.RegisterEventHandlers(WarTriage.Settings.enabled)
-	if WarTriage.RefreshState then
-		WarTriage.RefreshState.playersDirty = true
-		WarTriage.RefreshState.transientDirty = true
-		WarTriage.RefreshState.targetDirty = true
-		WarTriage.RefreshState.nextPlayersSnapshotTime = 0
-		WarTriage.RefreshState.nextTransientRefreshTime = 0
-		WarTriage.RefreshState.nextTargetRefreshTime = 0
-	end
-	WarTriage.RefreshMacroButtonAppearance()
-	WarTriage.PrintSettings()
+	WarTriage_Config.Show()
 end

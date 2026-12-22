@@ -7,6 +7,7 @@ WarTriage creates a hotbar macro that targets the ally most in need of healing, 
 ## Commands
 
 - `/wt` or `/wartriage` — open config
+- Click the `[WarTriage]` chat link — open config
 - `/wt help` — command list
 - `/wt toggle` — enable or disable
 - `/wt settings` — print current settings
@@ -16,24 +17,27 @@ WarTriage creates a hotbar macro that targets the ally most in need of healing, 
 
 Place the `WarTriage` folder in `Interface/AddOns/` and reload UI (`/ui`).
 
-Dependencies (stock UI modules): `EA_ActionBars`, `EASystem_Utils`, `EASystem_TargetInfo`, `LibSlash`.
+Dependencies (stock UI modules): `EA_ActionBars`, `EASystem_Utils`, `EASystem_TargetInfo`, `EASystem_WindowUtils`, `EATemplate_DefaultWindowSkin`, `EA_SettingsWindow`, `LibSlash`.
 
-## Priority system (3.0)
+## Smart triage (3.11)
 
-Living targets are scored in one pool:
+Living targets are scored from current need, not configurable role ranks:
 
-**selection score = urgency − (rank − 1) × crossover**
+- **Need** — missing HP, recent damage rate, acceleration, sustained pressure, and projected HP over the next 1.5 s, reduced while a target is recovering or recently resurrected
+- **Urgency bands** — Emergency, High, Normal, Maintenance
+- **Stability** — the current recommendation is kept unless another ally is meaningfully worse or an emergency appears
+- **Role** — used only as a last-resort tiebreak
 
-- **Urgency** — missing HP%, plus recent damage rate bonus, minus recent rez penalty
-- **Rank (1–5)** — configurable per role: Self, Healer, Ranged DPS, Melee DPS, Tank (1 = heal first when similarly hurt)
-- **Crossover** — how many urgency points each rank step is worth (default 15)
-
-Only players below **hurt threshold** HP% are considered. Dead players use separate rez logic.
+Only players below **hurt threshold** HP% are considered. Resurrection waits until living allies are stable. Incoming damage raises the rez safety floor. Friend bias can influence living-target ranking, but it does not override emergencies and does not change rez safety. Manual Target Lock still holds a player you selected, including during emergencies.
 
 **Melee DPS:** Slayer, Marauder, Choppa, Witch Elf, White Lion, Witch Hunter  
 **Ranged DPS:** Engineer, Squig Herder, Bright Wizard, Magus, Sorcerer, Shadow Warrior
 
 ## Current release
+
+**3.11** — Smart triage replaces configurable role ranks. The Triage tab keeps hurt and rez safety thresholds and shows a read-only Current Triage recommendation.
+
+**3.10** — Settings window uses stock EA / CustomUI chrome instead of LibGUI / LibConfig.
 
 **3.09** — Read-only `BuildFriendlyPlayersSnapshot(false)` (no history/global mutation); drop stale positive hit cache on roster living→0; resolve deploy `-Dest` via PowerShell path and refuse junctions/symlinks.
 

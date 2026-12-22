@@ -1,6 +1,6 @@
 # Deploy only runtime addon files from this repo to the live RoR AddOns folder.
-# Copies: WarTriage.mod + root runtime Lua + libs\
-# Removes anything else under Dest (.git, docs, README, old backups, workspace files, etc.).
+# Copies: WarTriage.mod + root runtime Lua/XML
+# Removes anything else under Dest (.git, docs, README, old libs, backups, workspace files, etc.).
 #
 # Usage:
 #   .\tools\deploy.ps1
@@ -23,11 +23,11 @@ $ModSrc = Join-Path $RepoRoot "WarTriage.mod"
 $RootFiles = @(
     "WarTriage.mod",
     "WarTriage.lua",
-    "WarTriage_Config.lua"
+    "WarTriage_Config.lua",
+    "WarTriageConfig.xml"
 )
 
 $RuntimeDirs = @(
-    "libs"
 )
 
 if (-not (Test-Path -LiteralPath $ModSrc)) {
